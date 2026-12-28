@@ -24,12 +24,18 @@ if [ -d "${BUILD_DIR}" ]; then
 fi
 mkdir -p "${BUILD_DIR}"
 
-# Build the project
+# Local runs sign ad hoc. The project team (SM9663NBQ5) has no Mac Development
+# certificate with a private key on this machine, so automatic signing fails.
+echo "🔏 Signing locally (ad hoc)..."
 xcodebuild \
     -project "${SCRIPT_DIR}/${PROJECT_NAME}.xcodeproj" \
     -scheme "${PROJECT_NAME}" \
     -configuration Release \
     -derivedDataPath "${BUILD_DIR}" \
+    CODE_SIGN_STYLE=Manual \
+    "CODE_SIGN_IDENTITY=-" \
+    DEVELOPMENT_TEAM= \
+    CODE_SIGNING_ALLOWED=YES \
     -quiet \
     build
 

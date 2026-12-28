@@ -224,12 +224,7 @@ class GitMonitorService: ObservableObject {
                 repository.currentStatus = .idle; AppState.shared.globalStatus = .idle
             }
             
-            // Check if we were in error state and now recovered
-            if errorNotifiedState[repository.id] == true {
-                errorNotifiedState[repository.id] = false
-                // Send recovery notification via Telegram
-                await sendTelegramRecoveryNotification(for: repository)
-            }
+            await notifyConnectivityRecoveryIfNeeded(for: repository)
             
             repository.lastError = nil
             try? context.save()
@@ -255,11 +250,7 @@ class GitMonitorService: ObservableObject {
             repository.currentStatus = .error; repository.lastError = error.localizedDescription
             AppState.shared.lastError = error.localizedDescription; AppState.shared.globalStatus = .error
             
-            // Anti-spam: only notify on first error
-            if errorNotifiedState[repository.id] != true {
-                errorNotifiedState[repository.id] = true
-                await sendTelegramErrorNotification(for: repository, error: error.localizedDescription)
-            }
+            await notifyFirstConnectivityError(for: repository, error: error.localizedDescription)
         }
         repository.isChecking = false
     }
@@ -320,11 +311,7 @@ class GitMonitorService: ObservableObject {
                 repository.currentStatus = .idle; AppState.shared.globalStatus = .idle
             }
             
-            // Check if we were in error state and now recovered
-            if errorNotifiedState[repository.id] == true {
-                errorNotifiedState[repository.id] = false
-                await sendTelegramRecoveryNotification(for: repository)
-            }
+            await notifyConnectivityRecoveryIfNeeded(for: repository)
             
             repository.lastError = nil
             try? context.save()
@@ -349,11 +336,7 @@ class GitMonitorService: ObservableObject {
             repository.currentStatus = .error; repository.lastError = error.localizedDescription
             AppState.shared.lastError = error.localizedDescription; AppState.shared.globalStatus = .error
             
-            // Anti-spam: only notify on first error
-            if errorNotifiedState[repository.id] != true {
-                errorNotifiedState[repository.id] = true
-                await sendTelegramErrorNotification(for: repository, error: error.localizedDescription)
-            }
+            await notifyFirstConnectivityError(for: repository, error: error.localizedDescription)
         }
         repository.isChecking = false
     }
@@ -915,8 +898,35 @@ func forceBuild(for repository: WatchedRepository) async {
         }
     }
     
+    /// Notify the first connectivity error, unless quiet hours are in effect.
+    /// The flag stays clear while silenced, so the next check inside the window still alerts once.
+    private func notifyFirstConnectivityError(for repository: WatchedRepository, error: String) async {
+        guard errorNotifiedState[repository.id] != true else { return }
+        guard SettingsManager.shared.settings.allowsConnectivityAlerts() else {
+            print("🌙 Fora do horário de avisos. Erro de conexão não notificado: \(repository.name)")
+            return
+        }
+        errorNotifiedState[repository.id] = true
+        await sendTelegramErrorNotification(for: repository, error: error)
+    }
+
+    /// Clear the error flag on recovery. The recovery message itself also respects quiet hours.
+    private func notifyConnectivityRecoveryIfNeeded(for repository: WatchedRepository) async {
+        guard errorNotifiedState[repository.id] == true else { return }
+        errorNotifiedState[repository.id] = false
+        guard SettingsManager.shared.settings.allowsConnectivityAlerts() else {
+            print("🌙 Fora do horário de avisos. Recuperação não notificada: \(repository.name)")
+            return
+        }
+        await sendTelegramRecoveryNotification(for: repository)
+    }
+
     /// Send error notification via Telegram (only first error - anti-spam)
     private func sendTelegramErrorNotification(for repository: WatchedRepository, error: String) async {
+        guard SettingsManager.shared.settings.allowsConnectivityAlerts() else {
+            print("🌙 Fora do horário de avisos. Erro de conexão suprimido: \(repository.name)")
+            return
+        }
         guard let group = repository.notificationGroup,
               group.telegramEnabled,
               group.telegramConfigured,

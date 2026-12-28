@@ -26,7 +26,6 @@ actor CommandRunnerService {
         
         // Use login shell (-l) to load user's .zshrc/.zprofile with all PATH and aliases
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-l", "-c", command]
         process.currentDirectoryURL = URL(fileURLWithPath: workingDirectory)
         process.standardOutput = outputPipe
         process.standardError = errorPipe
@@ -39,7 +38,7 @@ actor CommandRunnerService {
         
         // Force common paths to be available even if shell init fails to set them
         var currentPath = environment["PATH"] ?? ""
-        let requiredPaths = [
+        var requiredPaths = [
             // Flutter / FVM
             "\(homePath)/fvm/default/bin",
             "\(homePath)/.pub-cache/bin",
@@ -49,6 +48,7 @@ actor CommandRunnerService {
             // Homebrew
             "/opt/homebrew/bin",
             "/opt/homebrew/sbin",
+            "/opt/homebrew/opt/ruby/bin",
             "/usr/local/bin",
             // System
             "/usr/bin",
@@ -62,6 +62,18 @@ actor CommandRunnerService {
             "\(homePath)/.gem/ruby/3.0.0/bin",
             "/usr/local/opt/ruby/bin"
         ]
+
+        // fastlane fica no bindir do Ruby do Homebrew, não em /opt/homebrew/bin
+        let brewGems = "/opt/homebrew/lib/ruby/gems"
+        if let versions = try? FileManager.default.contentsOfDirectory(atPath: brewGems) {
+            for version in versions.sorted() {
+                let bin = "\(brewGems)/\(version)/bin"
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: bin, isDirectory: &isDir), isDir.boolValue {
+                    requiredPaths.insert(bin, at: 0)
+                }
+            }
+        }
         
         for path in requiredPaths {
             if !currentPath.contains(path) {
@@ -69,6 +81,30 @@ actor CommandRunnerService {
             }
         }
         environment["PATH"] = currentPath
+
+        // zsh -l (path_helper) recoloca /usr/bin na frente e o shebang do fastlane
+        // (`#!/usr/bin/env ruby`) acaba no Ruby 2.6 do sistema.
+        var priorityPaths: [String] = []
+        if FileManager.default.fileExists(atPath: "/opt/homebrew/opt/ruby/bin/ruby") {
+            priorityPaths.append("/opt/homebrew/opt/ruby/bin")
+        }
+        if let versions = try? FileManager.default.contentsOfDirectory(atPath: "/opt/homebrew/lib/ruby/gems") {
+            for version in versions.sorted().reversed() {
+                let bin = "/opt/homebrew/lib/ruby/gems/\(version)/bin"
+                var isDir: ObjCBool = false
+                if FileManager.default.fileExists(atPath: bin, isDirectory: &isDir), isDir.boolValue {
+                    priorityPaths.append(bin)
+                }
+            }
+        }
+        let shellCommand: String
+        if priorityPaths.isEmpty {
+            shellCommand = command
+        } else {
+            let prefix = priorityPaths.joined(separator: ":")
+            shellCommand = "export PATH=\"\(prefix):$PATH\"\n\(command)"
+        }
+        process.arguments = ["-l", "-c", shellCommand]
         
         // Pass SSH_AUTH_SOCK to allow git operations using SSH agent if available in env
         // (Note: MacOS apps started from Finder often don't inherit this, running from terminal helps)

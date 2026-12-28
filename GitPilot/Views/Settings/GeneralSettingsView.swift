@@ -44,6 +44,42 @@ struct GeneralSettingsView: View {
                     }
                 }
             }
+
+            Section {
+                Toggle(loc.string("settings.quietHours"), isOn: $settingsManager.settings.quietHoursEnabled)
+
+                if settingsManager.settings.quietHoursEnabled {
+                    DatePicker(
+                        loc.string("settings.quietHoursStart"),
+                        selection: minutesBinding(\.quietHoursStartMinutes),
+                        displayedComponents: .hourAndMinute
+                    )
+                    DatePicker(
+                        loc.string("settings.quietHoursEnd"),
+                        selection: minutesBinding(\.quietHoursEndMinutes),
+                        displayedComponents: .hourAndMinute
+                    )
+
+                    if settingsManager.settings.quietHoursStartMinutes != settingsManager.settings.quietHoursEndMinutes,
+                       settingsManager.settings.quietHoursStartMinutes > settingsManager.settings.quietHoursEndMinutes {
+                        Text(loc.string("settings.quietHoursOvernight"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Text(
+                        settingsManager.settings.allowsConnectivityAlerts()
+                            ? loc.string("settings.quietHoursActive")
+                            : loc.string("settings.quietHoursSilent")
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text(loc.string("settings.quietHours"))
+            } footer: {
+                Text(loc.string("settings.quietHoursHelp"))
+            }
             
             Section(loc.string("settings.appBehavior")) {
                 Toggle(loc.string("settings.launchAtLogin"), isOn: $settingsManager.settings.launchAtLogin)
@@ -75,6 +111,23 @@ struct GeneralSettingsView: View {
         }
     }
     
+    // MARK: - Quiet hours
+
+    private func minutesBinding(_ keyPath: WritableKeyPath<AppSettings, Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                let minutes = settingsManager.settings[keyPath: keyPath]
+                return Calendar.current.date(
+                    from: DateComponents(hour: minutes / 60, minute: minutes % 60)
+                ) ?? Date()
+            },
+            set: { newDate in
+                let parts = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                settingsManager.settings[keyPath: keyPath] = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
+            }
+        )
+    }
+
     // MARK: - Notifications
     
     private func checkNotificationPermission() {
@@ -116,5 +169,5 @@ struct GeneralSettingsView: View {
 
 #Preview {
     GeneralSettingsView()
-        .frame(width: 450, height: 300)
+        .frame(width: 450, height: 460)
 }
